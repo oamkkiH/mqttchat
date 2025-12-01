@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+    <meta charset="UTF-8">
+    <title>MQTT Chat</title>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: Inter, Arial, sans-serif;
+            background: #f5f5f7;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        .chat-container {
+            width: 90%;
+            max-width: 500px;
+            height: 85vh;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        header {
+            padding: 16px;
+            background: linear-gradient(135deg, #4f8dfd, #6c5ce7);
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        #status {
+            width: 12px;
+            height: 12px;
+            background: red;
+            border-radius: 50%;
+            display: inline-block;
+            border: 2px solid white;
+        }
+
+        #messages {
+            flex: 1;
+            padding: 16px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            background: #fafafa;
+        }
+
+        .msg {
+            max-width: 70%;
+            padding: 10px 14px;
+            border-radius: 12px;
+            font-size: 15px;
+            line-height: 1.3;
+            word-wrap: break-word;
+        }
+
+        .own {
+            align-self: flex-end;
+            background: #4f8dfd;
+            color: white;
+        }
+
+        .other {
+            align-self: flex-start;
+            background: #ececec;
+        }
+
+        footer {
+            padding: 12px;
+            display: flex;
+            gap: 6px;
+            background: #ffffff;
+            border-top: 1px solid #ddd;
+        }
+
+        input {
+            flex: 1;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #cfcfcf;
+            font-size: 14px;
+        }
+
+        button {
+            padding: 10px 16px;
+            background: #4f8dfd;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        button:hover {
+            background: #3a6ee8;
+        }
+    </style>
+</head>
+<body>
+
+<div class="chat-container">
+
+    <header>
+        TV-Chat vuodelta 2000
+        <span id="status"></span>
+    </header>
+
+    <div id="messages"></div>
+
+    <footer>
+        <input id="nickname" type="text" placeholder="Nimimerkki">
+        <input id="message" type="text" placeholder="Kirjoita viesti...">
+        <button id="send-btn">➤</button>
+    </footer>
+</div>
+
+<!-- MQTT.js kirjasto -->
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+<script>
+    const statusBall    = document.getElementById("status");
+    const nicknameInput = document.getElementById("nickname");
+    const messageInput  = document.getElementById("message");
+    const sendBtn       = document.getElementById("send-btn");
+    const messagesDiv   = document.getElementById("messages");
+
+    let myNick = "";
+
+    // MQTT WebSocket Nginxin kautta: ws://HOST/mqtt
+    const wsUrl = "ws://" + window.location.host + "/mqtt";
+    console.log("Connecting to MQTT over WebSocket via Nginx:", wsUrl);
+
+    const client = mqtt.connect(wsUrl);
+
+    client.on("connect", () => {
+        console.log("MQTT connected");
+        statusBall.style.background = "limegreen";
+
+        client.subscribe("chat/messages", (err) => {
+            if (err) {
+                console.error("Subscribe error:", err);
+            } else {
+                console.log("Subscribed to chat/messages");
+            }
+        });
+    });
+
+    client.on("error", (err) => {
+        console.error("MQTT error:", err);
+        statusBall.style.background = "red";
+    });
+
+    client.on("close", () => {
+        console.log("MQTT connection closed");
+        statusBall.style.background = "red";
+    });
+
+    client.on("message", (topic, payload) => {
+        console.log("MQTT message:", topic, payload.toString());
+        try {
+            const data = JSON.parse(payload.toString());
+            addMessageToUI(data.nickname, data.text);
+        } catch (e) {
+            console.error("Error parsing message payload:", e);
+        }
+    });
+
+    function addMessageToUI(nickname, text) {
+        if (!nickname && !text) return;
+
+        const div = document.createElement("div");
+        div.classList.add("msg");
+
+        if (nickname === myNick) {
+            div.classList.add("own");
+        } else {
+            div.classList.add("other");
+        }
+
+        div.textContent = nickname + ": " + text;
+        messagesDiv.appendChild(div);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    function sendMessage() {
+    	const nickname = nicknameInput.value.trim();
+    	const text     = messageInput.value.trim();
+
+    if (!nickname || !text) {
+        console.log("Empty nickname or message, not sending");
+        return;
+    }
+
+    myNick = nickname;
+
+    const payload = { nickname, text };
+    console.log("Publishing:", payload);
+
+    try {
+        client.publish("chat/messages", JSON.stringify(payload));
+    } catch (e) {
+        console.error("Publish error:", e);
+    }
+
+    // Annetaan MQTT:n on("message")-handlerin lisätä viesti UI:hin
+    messageInput.value = "";
+}
+
+
+    sendBtn.addEventListener("click", sendMessage);
+
+    // Enter viestin kentässä
+    messageInput.addEventListener("keypress", (e) => {
+        if (e.key === "Enter") {
+            sendMessage();
+        }
+    });
+
+    // Lataa viimeiset viestit tietokannasta
+    async function loadHistory() {
+        try {
+            // Nginx proxy: /chat/api/ → Flask @ 127.0.0.1:5001
+            const res = await fetch("/chat/api/messages");
+            if (!res.ok) {
+                console.error("History fetch failed:", res.status);
+                return;
+            }
+            const data = await res.json(); // odotetaan listaa: [{nickname, message, ...}, ...]
+            console.log("History:", data);
+
+            // näytetään vanhimmat ensin
+            data.reverse().forEach(row => {
+                const nick = row.nickname || row.name || "";
+                const text = row.message || row.text || "";
+                addMessageToUI(nick, text);
+            });
+        } catch (e) {
+            console.error("Error loading history:", e);
+        }
+    }
+
+    // Lataa historia kun sivu on valmis
+    window.addEventListener("load", loadHistory);
+</script>
+
+</body>
+</html>

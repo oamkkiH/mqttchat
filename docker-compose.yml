@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+
+  mosquitto:
+
+    ### MQTT-brokerin image ja kontin nimi
+    # Käytetään Mosquitton virallista versiota
+    image: eclipse-mosquitto:2
+    container_name: mqtt-broker
+
+    ### Restart-politiikka
+    # Kontti käynnistyy automaattisesti, jos se kaatuu
+    restart: unless-stopped
+
+    ### Portit (host -> container)
+    ports:
+      # MQTT TCP-portti
+      - "1883:1883"
+      # WebSocket-portti selaimen chatille
+      - "9001:9001"
+
+    ### Volumet (config, data, logit)
+    volumes:
+      # Konfiguraatio (mosquitto.conf)
+      - ./mosquitto/config:/mosquitto/config
+
+      # Persistenssidata
+      - ./mosquitto/data:/mosquitto/data
+
+      # Lokit talteen
+      - ./mosquitto/log:/mosquitto/log
